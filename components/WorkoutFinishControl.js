@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   CheckCircle2,
+  Flag,
   RefreshCw,
   Trophy,
 } from 'lucide-react'
@@ -12,6 +13,42 @@ import { modoRegistro } from '@/lib/registroSeries'
 
 function esActividad(ejercicio) {
   return modoRegistro(ejercicio) === 'tiempo'
+}
+
+function seriesHechas(ejercicio) {
+  return (Array.isArray(ejercicio?.series) ? ejercicio.series : [])
+    .filter((serie) => serie?.completada === true).length
+}
+
+// Mensaje para quien termina sin completar toda la rutina, según cuánto hizo
+function mensajeParcial(resultado) {
+  const porcentaje = Number(resultado?.porcentaje_series)
+  const p = Number.isFinite(porcentaje) ? porcentaje : 0
+  const series = Number(resultado?.series_completadas) || 0
+  let titulo
+  let texto
+
+  if (p >= 75) {
+    titulo = '¡Casi la completas!'
+    texto = `Hiciste el ${p}% de tu rutina. Estás muy cerca: la próxima vez termina los ejercicios que faltaron y cierra la sesión completa.`
+  } else if (p >= 50) {
+    titulo = '¡Buen avance!'
+    texto = `Completaste más de la mitad de tu rutina (${p}%). La próxima vez intenta sumar un ejercicio más: así se progresa.`
+  } else if (p >= 25) {
+    titulo = 'Cada serie cuenta'
+    texto = `Hoy llegaste al ${p}% de tu rutina. Si el tiempo no te alcanza, elige menos minutos en tu perfil y la app te armará una rutina que sí puedas terminar.`
+  } else {
+    titulo = 'Lo importante es que viniste'
+    texto = `Hoy fue una sesión corta (${series} ${series === 1 ? 'serie' : 'series'}). La constancia es lo que da resultados: vuelve pronto y ve por la rutina completa.`
+  }
+
+  if (resultado?.nivel === 'excelente') {
+    texto += ' En lo que hiciste, cumpliste tus repeticiones: ¡muy bien!'
+  } else if (resultado?.nivel === 'bajo') {
+    texto += ' Si no llegas a las repeticiones, baja un poco el peso y cuida la técnica.'
+  }
+
+  return { titulo, texto }
 }
 
 function ejercicioValido(ejercicio) {
@@ -69,6 +106,7 @@ export default function WorkoutFinishControl({
   const [finalizando, setFinalizando] = useState(false)
   const [resultado, setResultado] = useState(null)
   const [error, setError] = useState('')
+  const [confirmando, setConfirmando] = useState(false)
 
   useEffect(() => {
     setLectura(null)
@@ -95,6 +133,40 @@ export default function WorkoutFinishControl({
     ejercicios.length > 0 &&
     pendientes.length === 0 &&
     sesion?.tiene_entrenamiento === true
+
+  const totalSeriesHechas = ejercicios.reduce(
+    (suma, ejercicio) => suma + seriesHechas(ejercicio),
+    0
+  )
+
+  const totalSeriesObjetivo = ejercicios.reduce(
+    (suma, ejercicio) => suma + (Number(ejercicio?.series_objetivo) || 0),
+    0
+  )
+
+  // Se puede terminar antes si ya registró al menos una serie
+  const puedeTerminarAntes =
+    !listo &&
+    sesion?.tiene_entrenamiento === true &&
+    totalSeriesHechas > 0
+
+  // Botón "Terminar" de la barra superior
+  const pedirRef = useRef(null)
+  pedirRef.current = pedirFinalizar
+  useEffect(() => {
+    const alPedir = () => pedirRef.current?.()
+    window.addEventListener('mak:pedir-finalizar', alPedir)
+    return () => window.removeEventListener('mak:pedir-finalizar', alPedir)
+  }, [])
+
+  useEffect(() => {
+    if (!confirmando) return
+    const alTeclado = (e) => {
+      if (e.key === 'Escape') setConfirmando(false)
+    }
+    window.addEventListener('keydown', alTeclado)
+    return () => window.removeEventListener('keydown', alTeclado)
+  }, [confirmando])
 
   async function consultarSesion() {
     const respuesta = await fetch(
@@ -140,13 +212,24 @@ export default function WorkoutFinishControl({
     }
   }
 
-  async function finalizar() {
+  function pedirFinalizar() {
+    if (revisando || finalizando) return
+    if (listo) {
+      finalizar(false)
+    } else if (puedeTerminarAntes) {
+      setError('')
+      setConfirmando(true)
+    }
+  }
+
+  async function finalizar(parcial = false) {
     if (
-      !listo ||
+      (!listo && !parcial) ||
       revisando ||
       finalizando
     ) return
 
+    setConfirmando(false)
     setFinalizando(true)
     setError('')
 
@@ -158,10 +241,12 @@ export default function WorkoutFinishControl({
         ? actual.ejercicios
         : []
 
-      if (
-        lista.length === 0 ||
-        !lista.every(ejercicioValido)
-      ) {
+      // Si en realidad ya completó todo, se cierra como sesión completa
+      const completa =
+        lista.length > 0 &&
+        lista.every(ejercicioValido)
+
+      if (!parcial && !completa) {
         throw new Error(
           'Hay series incompletas o datos que debes corregir. Revisa el listado.'
         )
@@ -170,7 +255,11 @@ export default function WorkoutFinishControl({
       // La RPC verifica nuevamente en la base de datos.
       const respuesta = await fetch(
         '/api/entrenamiento',
-        { method: 'PUT' }
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ parcial: !completa }),
+        }
       )
 
       const datos = await respuesta.json().catch(() => null)
@@ -199,8 +288,9 @@ export default function WorkoutFinishControl({
   }
 
   const nivel = resultado?.nivel
+  const parcialInfo = resultado?.parcial ? mensajeParcial(resultado) : null
 
-  const titulo =
+  const tituloCompleto =
     nivel === 'excelente'
       ? '¡Eso fue genial!'
       : nivel === 'medio'
@@ -209,7 +299,7 @@ export default function WorkoutFinishControl({
           ? '¡Seguimos mejorando!'
           : '¡Entrenamiento completado!'
 
-  const mensaje =
+  const mensajeCompleto =
     nivel === 'excelente'
       ? 'Cumpliste tus objetivos de repeticiones. ¡Excelente esfuerzo y constancia!'
       : nivel === 'medio'
@@ -217,6 +307,9 @@ export default function WorkoutFinishControl({
         : nivel === 'bajo'
           ? 'Hoy algunas series costaron más. Sigue entrenando con constancia y mejora poco a poco, sin descuidar tu técnica.'
           : 'Has completado tus actividades programadas. ¡Cada sesión suma!'
+
+  const titulo = parcialInfo?.titulo || tituloCompleto
+  const mensaje = parcialInfo?.texto || mensajeCompleto
 
   return (
     <section className="mb-4 rounded-3xl border border-cyan-200 bg-white p-4 shadow-sm dark:border-cyan-500/20 dark:bg-zinc-900 sm:p-5">
@@ -267,7 +360,7 @@ export default function WorkoutFinishControl({
       </div>
 
       {!listo && (
-        <p className="mt-3 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+        <p className="mt-3 text-sm leading-6 text-zinc-600 dark:text-zinc-300">
           {pendientes.length
             ? `Por revisar: ${pendientes
                 .slice(0, 3)
@@ -286,10 +379,16 @@ export default function WorkoutFinishControl({
         </p>
       )}
 
+      {puedeTerminarAntes && (
+        <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-300">
+          ¿Se te acabó el tiempo? Puedes finalizar ahora: guardamos lo que hiciste.
+        </p>
+      )}
+
       <button
         type="button"
-        onClick={finalizar}
-        disabled={!listo || revisando || finalizando}
+        onClick={pedirFinalizar}
+        disabled={(!listo && !puedeTerminarAntes) || revisando || finalizando}
         className="mak-interactive mt-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#02AFBB] px-4 py-4 text-sm font-black text-white transition disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-500 dark:disabled:bg-white/10 dark:disabled:text-zinc-400"
       >
         <CheckCircle2 size={20} />
@@ -298,6 +397,61 @@ export default function WorkoutFinishControl({
           ? 'Finalizando entrenamiento...'
           : 'Finalizar entrenamiento'}
       </button>
+
+      {confirmando &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[210] flex items-end justify-center bg-black/65 p-4 backdrop-blur-[4px] sm:items-center"
+            onClick={(e) => { if (e.target === e.currentTarget) setConfirmando(false) }}
+          >
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="confirmar-fin-mak"
+              aria-describedby="confirmar-fin-mak-texto"
+              className="mak-view-enter w-full max-w-md rounded-[28px] bg-white p-6 shadow-2xl dark:bg-zinc-950 sm:p-7"
+            >
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                <Flag size={28} />
+              </div>
+
+              <h2 id="confirmar-fin-mak" className="mt-4 text-2xl font-black text-zinc-950 dark:text-white">
+                ¿Finalizar el entrenamiento?
+              </h2>
+
+              <div id="confirmar-fin-mak-texto" className="mt-2 space-y-2 text-base leading-7 text-zinc-600 dark:text-zinc-300">
+                <p>
+                  Llevas <strong className="text-zinc-950 dark:text-white">{totalSeriesHechas} de {totalSeriesObjetivo} series</strong> y
+                  te {pendientes.length === 1 ? 'falta 1 ejercicio' : `faltan ${pendientes.length} ejercicios`}
+                  {pendientes.length > 0 && (
+                    <>: {pendientes.slice(0, 3).map((item) => item.nombre_realizado).join(', ')}{pendientes.length > 3 ? '…' : ''}</>
+                  )}.
+                </p>
+                <p>Guardaremos lo que hiciste. Lo que falte quedará sin registrar.</p>
+              </div>
+
+              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => setConfirmando(false)}
+                  className="mak-interactive min-h-12 rounded-2xl border border-zinc-300 px-4 py-3 text-base font-black text-zinc-800 dark:border-white/15 dark:text-white"
+                >
+                  Seguir entrenando
+                </button>
+                <button
+                  type="button"
+                  onClick={() => finalizar(true)}
+                  className="mak-interactive min-h-12 rounded-2xl bg-[#02AFBB] px-4 py-3 text-base font-black text-white"
+                >
+                  Sí, finalizar
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {resultado &&
         typeof document !== 'undefined' &&
@@ -332,21 +486,25 @@ export default function WorkoutFinishControl({
               <div className="mt-5 grid grid-cols-2 gap-3">
                 <div className="rounded-2xl bg-zinc-50 p-4 dark:bg-white/[0.05]">
                   <p className="text-xl font-black text-zinc-950 dark:text-white">
-                    {resultado.ejercicios_completados}
+                    {resultado.parcial
+                      ? `${resultado.ejercicios_completados} de ${resultado.ejercicios_total}`
+                      : resultado.ejercicios_completados}
                   </p>
                   <p className="mt-1 text-xs text-zinc-500">
-                    Ejercicios
+                    {resultado.parcial ? 'Ejercicios completos' : 'Ejercicios'}
                   </p>
                 </div>
 
                 <div className="rounded-2xl bg-zinc-50 p-4 dark:bg-white/[0.05]">
                   <p className="text-xl font-black text-zinc-950 dark:text-white">
-                    {resultado.cumplimiento_porcentaje == null
-                      ? '—'
-                      : `${resultado.cumplimiento_porcentaje}%`}
+                    {resultado.parcial
+                      ? `${resultado.porcentaje_series ?? 0}%`
+                      : resultado.cumplimiento_porcentaje == null
+                        ? '—'
+                        : `${resultado.cumplimiento_porcentaje}%`}
                   </p>
                   <p className="mt-1 text-xs text-zinc-500">
-                    Objetivo de reps
+                    {resultado.parcial ? 'De tu rutina' : 'Objetivo de reps'}
                   </p>
                 </div>
               </div>

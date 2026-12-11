@@ -196,3 +196,9 @@ UI:
 - App: `lib/colaborador.js` (`colaboradorDeMiembro`, `membresiaPlanEntrenador`); inicio muestra "Plan Entrenador · Ilimitado" ($0, sin renovar) y el botón "Entrenador". `lib/staff.js` ahora se basa en la sesión de socio.
 - Sistema administrativo (otro repositorio): sección `/colaboradores` + `POST/PATCH /api/admin/colaboradores` (crea el registro interno y la cuenta de la app con la cédula como clave; si la cédula ya es de un socio, usa su registro y desactivarlo como colaborador no le quita su acceso de socio).
 - Solo los códigos de `MAK_ADMIN_CODIGOS` (hoy 42039) ven Administración (accesos, equipamiento y ejercicios personalizados) y la pestaña Ejercicios del panel de entrenador; los colaboradores ven Simulador y Sugerencias.
+
+## Cambios 2026-12-11 (14): finalizar sin completar la rutina
+
+- `20261211_finalizar_parcial.sql`: nueva `finalizar_mi_entrenamiento_parcial_app()` (exige al menos una serie válida; misma validación de series que la normal; devuelve ejercicios completos/total, series hechas/objetivo, `porcentaje_series`, nivel de repeticiones y `parcial`). La función normal no cambia.
+- `PUT /api/entrenamiento` acepta `{ parcial: true }`.
+- `WorkoutFinishControl`: con al menos una serie registrada, "Finalizar entrenamiento" queda habilitado; si faltan ejercicios abre una ventana de confirmación (series hechas y ejercicios pendientes, "Seguir entrenando" / "Sí, finalizar"). El resultado motiva según el % de la rutina hecho (≥75, ≥50, ≥25, <25) y el nivel de repeticiones. El botón "Terminar" de la barra superior abre la misma confirmación (evento `mak:pedir-finalizar`).

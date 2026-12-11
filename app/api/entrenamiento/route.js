@@ -702,15 +702,21 @@ export async function PATCH(request) {
 }
 
 
-export async function PUT() {
+export async function PUT(request) {
   try {
     const { supabase, error: authError } =
       await obtenerSupabaseAutenticado()
 
     if (authError) return authError
 
+    // parcial: el socio decidió terminar sin completar toda la rutina
+    const body = await request?.json?.().catch(() => null)
+    const parcial = body?.parcial === true
+
     const { data, error } = await supabase.rpc(
-      'finalizar_mi_entrenamiento_app'
+      parcial
+        ? 'finalizar_mi_entrenamiento_parcial_app'
+        : 'finalizar_mi_entrenamiento_app'
     )
 
     if (error) {
@@ -727,6 +733,23 @@ export async function PUT() {
           'Aún faltan series por completar o corregir.',
           409
         )
+
+      if (mensaje.includes('ENTRENAMIENTO_SIN_SERIES'))
+        return responderError(
+          'Aún no registras ninguna serie. Completa al menos una para guardar tu entrenamiento.',
+          409
+        )
+
+      if (
+        parcial &&
+        (error.code === 'PGRST202' || /could not find the function/i.test(mensaje))
+      ) {
+        console.error('FALTA finalizar_mi_entrenamiento_parcial_app (20261211_finalizar_parcial.sql)')
+        return responderError(
+          'Por ahora no se puede finalizar sin completar la rutina. Avísale al equipo MAK.',
+          503
+        )
+      }
 
       if (mensaje.includes('ENTRENAMIENTO_NO_DISPONIBLE'))
         return responderError(

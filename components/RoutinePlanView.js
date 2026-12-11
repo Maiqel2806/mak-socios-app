@@ -718,7 +718,11 @@ export default function RoutinePlanView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => document.getElementById('mak-finalizar')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                  onClick={() => {
+                    document.getElementById('mak-finalizar')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    // Abre la confirmación (o finaliza si ya completó todo)
+                    window.dispatchEvent(new CustomEvent('mak:pedir-finalizar'))
+                  }}
                   className={`shrink-0 rounded-xl px-3.5 py-2.5 text-sm font-bold ${listo ? 'bg-[#02AFBB] text-[#04232a] animate-pulse' : 'bg-white/10 text-white'}`}
                 >
                   {listo ? 'Finalizar' : 'Terminar'}
