@@ -31,6 +31,8 @@ import { imagenesDeEjercicio } from '@/lib/rutinas/medios'
 import { ZONAS, zonaEnRiesgo } from '@/lib/precauciones'
 
 import WorkoutFinishControl from './WorkoutFinishControl'
+import ComoColocarte from './ComoColocarte'
+import { ajustesDeEjercicio, graficosDeEjercicio } from '@/lib/rutinas/ajustes'
 
 import WorkoutCancelControl from './WorkoutCancelControl'
 
@@ -1529,6 +1531,7 @@ export default function RoutinePlanView({
                         <ExerciseDemo
                           imagenes={imagenesDeEjercicio(ejercicioVisible)}
                           nombre={ejercicioVisible?.nombre}
+                          codigo={ejercicioVisible?.codigo}
                           tecnica={ejercicioVisible?.tecnica}
                           className="mt-2.5"
                         />
@@ -1564,6 +1567,12 @@ export default function RoutinePlanView({
                             {ejercicioVisible.intensidad}
                           </p>
                         )}
+
+                        <ComoColocarte
+                          className="mt-2"
+                          puntos={ajustesDeEjercicio(ejercicioVisible)}
+                          graficos={graficosDeEjercicio(ejercicioVisible)}
+                        />
 
                         {(ejercicioVisible?.tecnica || ejercicioVisible?.recomendacion) && (
                           <details className="group mt-1.5">

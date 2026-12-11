@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Dumbbell, Lightbulb, Loader2, MessageSquarePlus, Search, Sparkles } from 'lucide-react'
 
 import ExerciseDemo from './ExerciseDemo'
+import ComoColocarte from './ComoColocarte'
+import { ajustesDeEjercicio, graficosDeEjercicio } from '@/lib/rutinas/ajustes'
 import MakCargando from './MakCargando'
 import { OBJETIVOS, SECUNDARIOS_VALIDOS, tituloObjetivo } from '@/lib/objetivos'
 
@@ -211,8 +213,9 @@ function Simulador({ zonas, onSugerir }) {
                       </p>
                     </div>
                     {ej.recomendacion && <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-300">{ej.recomendacion}</p>}
+                    <ComoColocarte className="mt-2" puntos={ajustesDeEjercicio(ej)} graficos={graficosDeEjercicio(ej)} />
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {ej.imagenes?.length > 0 && <ExerciseDemo imagenes={ej.imagenes} nombre={ej.nombre} tecnica={ej.tecnica} />}
+                      {ej.imagenes?.length > 0 && <ExerciseDemo imagenes={ej.imagenes} nombre={ej.nombre} codigo={ej.codigo} tecnica={ej.tecnica} />}
                       <button type="button"
                         onClick={() => onSugerir({
                           categoria: 'rutinas',
@@ -285,8 +288,9 @@ function Biblioteca({ datos, onSugerir }) {
               {!e.disponible && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">Falta equipo</span>}
             </div>
             {e.tecnica && <p className="mt-2 line-clamp-3 text-sm leading-6 text-zinc-600 dark:text-zinc-300">{e.tecnica}</p>}
+            <ComoColocarte className="mt-2" visibles={1} puntos={ajustesDeEjercicio(e)} graficos={graficosDeEjercicio(e)} />
             <div className="mt-3 flex flex-wrap gap-2">
-              {e.imagenes?.length > 0 && <ExerciseDemo imagenes={e.imagenes} nombre={e.nombre} tecnica={e.tecnica} />}
+              {e.imagenes?.length > 0 && <ExerciseDemo imagenes={e.imagenes} nombre={e.nombre} codigo={e.codigo} tecnica={e.tecnica} />}
               <button type="button"
                 onClick={() => onSugerir({ categoria: 'ejercicio', titulo: `Sobre ${e.nombre}`, ejercicio_codigo: e.codigo })}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-zinc-300 px-3 text-sm font-bold text-zinc-700 dark:border-white/15 dark:text-zinc-200">

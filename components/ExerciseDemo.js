@@ -4,6 +4,9 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+
+import ComoColocarte from './ComoColocarte'
+import { ajustesDeEjercicio, graficosDeEjercicio } from '@/lib/rutinas/ajustes'
 import { Dumbbell, Pause, Play, PlayCircle, X } from 'lucide-react'
 
 // Demostración de la técnica de un ejercicio.
@@ -45,6 +48,8 @@ export default function ExerciseDemo({
   imagenes = [],
   nombre = '',
   tecnica = '',
+  codigo = '',
+  ajustes = null,
   modo = 'boton',
   etiqueta = 'Ver ejecución',
   className = '',
@@ -189,11 +194,21 @@ export default function ExerciseDemo({
                 </div>
               )}
 
-              {tecnica && (
-                <p className="mx-auto mt-4 max-w-2xl text-center text-sm leading-6 text-zinc-200 sm:text-base">
-                  {tecnica}
-                </p>
-              )}
+              <div className="mx-auto mt-4 max-h-[34vh] max-w-2xl overflow-y-auto">
+                {tecnica && (
+                  <p className="text-center text-sm leading-6 text-zinc-200 sm:text-base">
+                    {tecnica}
+                  </p>
+                )}
+
+                <ComoColocarte
+                  className="mt-3 text-left"
+                  oscuro
+                  visibles={12}
+                  puntos={ajustes || ajustesDeEjercicio({ codigo, nombre })}
+                  graficos={graficosDeEjercicio({ codigo, nombre })}
+                />
+              </div>
 
               <p className="mt-3 text-center text-xs text-zinc-400">
                 Imagen de referencia. Si tienes dudas, pide al entrenador que revise tu técnica.
