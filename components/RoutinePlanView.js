@@ -33,6 +33,7 @@ import { ZONAS, zonaEnRiesgo } from '@/lib/precauciones'
 import WorkoutFinishControl from './WorkoutFinishControl'
 import ComoColocarte from './ComoColocarte'
 import { ajustesDeEjercicio, graficosDeEjercicio } from '@/lib/rutinas/ajustes'
+import { modoRegistro } from '@/lib/registroSeries'
 
 import WorkoutCancelControl from './WorkoutCancelControl'
 
@@ -128,7 +129,8 @@ export default function RoutinePlanView({
   async function abrirVariantes(
     ejercicio,
     diaNumero,
-    clave
+    clave,
+    enCurso = null
   ) {
     if (
       !ejercicio?.ejercicio_id ||
@@ -146,6 +148,7 @@ export default function RoutinePlanView({
       diaNumero,
       original: ejercicio,
       datos: null,
+      enCurso,
     })
 
     try {
@@ -175,6 +178,7 @@ export default function RoutinePlanView({
         diaNumero,
         original: ejercicio,
         datos: data?.datos || null,
+        enCurso,
       })
 
     } catch (errorConsulta) {
@@ -189,9 +193,79 @@ export default function RoutinePlanView({
   }
 
 
+  // Máquina ocupada durante el entrenamiento: cambia ese ejercicio sin
+  // cancelar la sesión (o vuelve al original).
+  const [cambiandoEnCurso, setCambiandoEnCurso] = useState(false)
+
+  function abrirVariantesEnCurso(fila) {
+    // Respaldo: buscar el ejercicio en el plan del día por su nombre
+    const norm = (t) => String(t || '').trim().toLowerCase()
+    const diaPlan = (rutina?.dias || []).find((d) => Number(d?.dia) === Number(entrenamientoActivo?.dia))
+    const enPlan = (diaPlan?.ejercicios || []).find(
+      (e) => norm(e?.nombre) === norm(fila?.nombre_programado || fila?.nombre_realizado)
+    )
+    const originalId =
+      fila?.ejercicio_programado_id ||
+      enPlan?.ejercicio_id ||
+      fila?.ejercicio_realizado_id
+    if (!originalId || !fila?.id) return
+    abrirVariantes(
+      {
+        ejercicio_id: originalId,
+        nombre: fila.nombre_programado || fila.nombre_realizado,
+        patron_movimiento: fila?.snapshot_programado?.patron_movimiento,
+        series: fila.series_objetivo,
+        repeticiones: fila.repeticiones_objetivo,
+        descanso_seg: fila.descanso_seg,
+      },
+      entrenamientoActivo?.dia,
+      `en-curso-${fila.id}`,
+      {
+        filaId: fila.id,
+        actualId: fila.ejercicio_realizado_id,
+        actualNombre: fila.nombre_realizado,
+        originalId,
+        originalNombre: fila.nombre_programado,
+        esVariante: Boolean(fila.es_variante),
+      }
+    )
+  }
+
+  async function cambiarEnCurso(ejercicioId) {
+    const enCurso = modalVariantes?.enCurso
+    if (!enCurso?.filaId || !ejercicioId || cambiandoEnCurso) return
+    setCambiandoEnCurso(true)
+    setErrorVariantes('')
+    try {
+      const respuesta = await fetch('/api/entrenamiento/cambiar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entrenamiento_ejercicio_id: enCurso.filaId,
+          ejercicio_id: ejercicioId,
+        }),
+      })
+      const datos = await respuesta.json().catch(() => ({}))
+      if (!respuesta.ok || !datos?.ok) {
+        throw new Error(datos?.error || 'No se pudo cambiar el ejercicio.')
+      }
+      await cargarEntrenamiento()
+      setModalVariantes(null)
+    } catch (e) {
+      setErrorVariantes(e?.message || 'No se pudo cambiar el ejercicio.')
+    } finally {
+      setCambiandoEnCurso(false)
+    }
+  }
+
   function usarVariante(
     variante
   ) {
+    if (modalVariantes?.enCurso) {
+      cambiarEnCurso(variante?.ejercicio_id)
+      return
+    }
+
     if (
       !modalVariantes?.clave ||
       !modalVariantes?.original ||
@@ -664,6 +738,252 @@ export default function RoutinePlanView({
     null
 
 
+  // Ventana de alternativas: se usa en el plan y durante el entrenamiento
+  const modalVariantesUI = (
+    modalVariantes &&
+        typeof document !== 'undefined' &&
+        createPortal(
+
+        <div
+          className="fixed inset-0 z-[160] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={() => {
+            setModalVariantes(null)
+            setErrorVariantes('')
+          }}
+        >
+
+          <div
+            className="max-h-[76dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-[26px] bg-white p-5 shadow-2xl dark:bg-zinc-950"
+            onClick={(evento) =>
+              evento.stopPropagation()
+            }
+          >
+
+            <div className="flex items-start justify-between gap-3">
+
+              <div>
+
+                <p className="text-xs font-black uppercase tracking-[0.16em] text-cyan-600 dark:text-cyan-400">
+                  Variantes
+                </p>
+
+                <h3 className="mt-1 text-xl font-black text-zinc-950 dark:text-white">
+                  {modalVariantes
+                    ?.original
+                    ?.nombre}
+                </h3>
+
+                <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+                  {modalVariantes?.enCurso
+                    ? 'Cambia este ejercicio sin cancelar tu entrenamiento: tu progreso se mantiene.'
+                    : 'Si el equipo está ocupado, puedes usar una alternativa que conserve la intención del ejercicio.'}
+                </p>
+                {modalVariantes?.enCurso?.esVariante && (
+                  <p className="mt-1 text-sm font-semibold text-zinc-700 dark:text-zinc-200">
+                    Ahora estás haciendo: {modalVariantes.enCurso.actualNombre}
+                  </p>
+                )}
+
+              </div>
+
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModalVariantes(null)
+                  setErrorVariantes('')
+                }}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-500 dark:bg-white/5 dark:text-zinc-300"
+              >
+                <X size={18} />
+              </button>
+
+            </div>
+
+
+            {cargandoVariantes && (
+
+              <div className="flex justify-center py-8 text-zinc-800 dark:text-white">
+                <MakCargando compacto mensaje="Buscando alternativas…" />
+              </div>
+
+            )}
+
+
+            {errorVariantes && (
+
+              <div className="mt-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300">
+                {errorVariantes}
+              </div>
+
+            )}
+
+
+            {modalVariantes?.enCurso?.esVariante && !cargandoVariantes && (
+              <button
+                type="button"
+                disabled={cambiandoEnCurso}
+                onClick={() => cambiarEnCurso(modalVariantes.enCurso.originalId)}
+                className="mak-interactive mt-5 w-full rounded-xl border-2 border-zinc-300 px-4 py-3 text-base font-black text-zinc-800 disabled:opacity-60 dark:border-white/15 dark:text-white"
+              >
+                Volver a {modalVariantes.enCurso.originalNombre}
+              </button>
+            )}
+
+            {cambiandoEnCurso && (
+              <div className="flex justify-center py-6 text-zinc-800 dark:text-white">
+                <MakCargando compacto mensaje="Cambiando el ejercicio…" />
+              </div>
+            )}
+
+            {!cargandoVariantes &&
+              !cambiandoEnCurso &&
+              modalVariantes
+                ?.datos && (
+
+              <>
+
+                {(modalVariantes
+                  ?.datos
+                  ?.variantes ||
+                  []).filter((v) => v?.ejercicio_id !== modalVariantes?.enCurso?.actualId && v?.nombre !== modalVariantes?.enCurso?.actualNombre).length === 0 ? (
+
+                  <div className="mt-5 rounded-2xl bg-zinc-50 p-5 text-center dark:bg-white/[0.04]">
+
+                    <p className="font-black text-zinc-900 dark:text-white">
+                      Sin variante equivalente
+                    </p>
+
+                    <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+                      Para este ejercicio no tenemos otra alternativa suficientemente equivalente y disponible en MAK FITNESS.
+                    </p>
+
+                  </div>
+
+                ) : (
+
+                  <div className="mt-5 space-y-3">
+
+                    {(modalVariantes
+                      ?.datos
+                      ?.variantes ||
+                      []).filter((v) => v?.ejercicio_id !== modalVariantes?.enCurso?.actualId && v?.nombre !== modalVariantes?.enCurso?.actualNombre).map(
+                      (variante) => (
+
+                        <div
+                          key={
+                            variante
+                              ?.ejercicio_id
+                          }
+                          className="rounded-2xl border border-zinc-200 p-4 dark:border-white/10"
+                        >
+
+                          <div className="flex items-start justify-between gap-3">
+
+                            <div>
+
+                              <p className="font-black text-zinc-950 dark:text-white">
+                                {variante?.nombre}
+                              </p>
+
+                              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                                {variante?.grupo_muscular}
+
+                                {variante
+                                  ?.equipamiento
+                                  ? ` · ${variante.equipamiento}`
+                                  : ''}
+                              </p>
+
+                            </div>
+
+
+                            <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-black uppercase tracking-wide text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
+                              Equivalencia {variante?.equivalencia || 'alta'}
+                            </span>
+
+                          </div>
+
+
+                          <div className="mt-3 grid grid-cols-3 gap-2">
+
+                            <div className="rounded-xl bg-zinc-50 p-2 text-center dark:bg-white/[0.04]">
+                              <p className="text-xs font-black uppercase text-zinc-400">
+                                Series
+                              </p>
+                              <p className="mt-1 text-sm font-black">
+                                {variante?.series}
+                              </p>
+                            </div>
+
+                            <div className="rounded-xl bg-zinc-50 p-2 text-center dark:bg-white/[0.04]">
+                              <p className="text-xs font-black uppercase text-zinc-400">
+                                Reps
+                              </p>
+                              <p className="mt-1 text-sm font-black">
+                                {variante?.repeticiones}
+                              </p>
+                            </div>
+
+                            <div className="rounded-xl bg-zinc-50 p-2 text-center dark:bg-white/[0.04]">
+                              <p className="text-xs font-black uppercase text-zinc-400">
+                                Descanso
+                              </p>
+                              <p className="mt-1 text-sm font-black">
+                                {variante?.descanso_seg}s
+                              </p>
+                            </div>
+
+                          </div>
+
+
+                          {variante?.tecnica && (
+
+                            <p className="mt-3 text-xs leading-5 text-zinc-600 dark:text-zinc-300">
+                              {variante.tecnica}
+                            </p>
+
+                          )}
+
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              usarVariante(
+                                variante
+                              )
+                            }
+                            className="mak-interactive mt-4 w-full rounded-xl bg-cyan-500 px-4 py-3 text-sm font-black text-white"
+                          >
+                            {modalVariantes?.enCurso ? 'Hacer este ejercicio ahora' : 'Usar esta variante hoy'}
+                          </button>
+
+                        </div>
+
+                      )
+                    )}
+
+                  </div>
+
+                )}
+
+
+                <p className="mt-4 text-xs leading-5 text-zinc-400">
+                  La variante conserva el patrón de movimiento y el grupo muscular principal. Ajusta la carga para mantener la técnica y el esfuerzo indicados.
+                </p>
+
+              </>
+
+            )}
+
+          </div>
+
+        </div>
+        ,
+        document.body
+      )
+  )
+
   if (
     modoEntrenamiento &&
     entrenamientoActivo
@@ -869,6 +1189,27 @@ export default function RoutinePlanView({
                         className="mt-2.5"
                       />
 
+                      <ComoColocarte
+                        className="mt-2.5"
+                        puntos={ajustesDeEjercicio({ nombre: ejercicio?.nombre_realizado })}
+                        graficos={graficosDeEjercicio({ nombre: ejercicio?.nombre_realizado })}
+                      />
+
+                      {(() => {
+                        const conSeries = (ejercicio?.series || []).some((serie) => serie?.completada === true)
+                        const cardio = modoRegistro(ejercicio) === 'tiempo'
+                        if (ejercicio?.completado || cardio) return null
+                        return conSeries ? null : (
+                          <button
+                            type="button"
+                            onClick={() => abrirVariantesEnCurso(ejercicio)}
+                            className="mak-interactive mt-2.5 flex min-h-11 w-full items-center justify-center rounded-xl border border-zinc-200 px-3 py-2.5 text-sm font-bold text-zinc-700 hover:border-[#02AFBB] hover:text-[#027c87] dark:border-white/10 dark:text-zinc-200"
+                          >
+                            {ejercicio?.es_variante ? 'Cambiar de nuevo o volver al original' : '¿Máquina ocupada? Ver alternativas'}
+                          </button>
+                        )
+                      })()}
+
                     </div>
 
                   </div>
@@ -928,6 +1269,7 @@ export default function RoutinePlanView({
                   )}
 
                   <WorkoutSeriesEditor
+                    key={`${ejercicio?.id}-${ejercicio?.nombre_realizado}`}
                     ejercicio={ejercicio}
                     abiertoInicial={indice === 0}
                     historial={
@@ -956,6 +1298,8 @@ export default function RoutinePlanView({
           )}
 
 
+
+          {modalVariantesUI}
 
           <div id="mak-finalizar" className="scroll-mt-24" />
 
@@ -1657,225 +2001,7 @@ export default function RoutinePlanView({
       )}
 
 
-      {modalVariantes &&
-        typeof document !== 'undefined' &&
-        createPortal(
-
-        <div
-          className="fixed inset-0 z-[160] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
-          onClick={() => {
-            setModalVariantes(null)
-            setErrorVariantes('')
-          }}
-        >
-
-          <div
-            className="max-h-[76dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-[26px] bg-white p-5 shadow-2xl dark:bg-zinc-950"
-            onClick={(evento) =>
-              evento.stopPropagation()
-            }
-          >
-
-            <div className="flex items-start justify-between gap-3">
-
-              <div>
-
-                <p className="text-xs font-black uppercase tracking-[0.16em] text-cyan-600 dark:text-cyan-400">
-                  Variantes
-                </p>
-
-                <h3 className="mt-1 text-xl font-black text-zinc-950 dark:text-white">
-                  {modalVariantes
-                    ?.original
-                    ?.nombre}
-                </h3>
-
-                <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
-                  Si el equipo está ocupado, puedes usar una alternativa que conserve la intención del ejercicio.
-                </p>
-
-              </div>
-
-
-              <button
-                type="button"
-                onClick={() => {
-                  setModalVariantes(null)
-                  setErrorVariantes('')
-                }}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-500 dark:bg-white/5 dark:text-zinc-300"
-              >
-                <X size={18} />
-              </button>
-
-            </div>
-
-
-            {cargandoVariantes && (
-
-              <div className="flex justify-center py-8 text-zinc-800 dark:text-white">
-                <MakCargando compacto mensaje="Buscando alternativas…" />
-              </div>
-
-            )}
-
-
-            {errorVariantes && (
-
-              <div className="mt-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300">
-                {errorVariantes}
-              </div>
-
-            )}
-
-
-            {!cargandoVariantes &&
-              !errorVariantes &&
-              modalVariantes
-                ?.datos && (
-
-              <>
-
-                {(modalVariantes
-                  ?.datos
-                  ?.variantes ||
-                  []).length === 0 ? (
-
-                  <div className="mt-5 rounded-2xl bg-zinc-50 p-5 text-center dark:bg-white/[0.04]">
-
-                    <p className="font-black text-zinc-900 dark:text-white">
-                      Sin variante equivalente
-                    </p>
-
-                    <p className="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">
-                      Para este ejercicio no tenemos otra alternativa suficientemente equivalente y disponible en MAK FITNESS.
-                    </p>
-
-                  </div>
-
-                ) : (
-
-                  <div className="mt-5 space-y-3">
-
-                    {(modalVariantes
-                      ?.datos
-                      ?.variantes ||
-                      []).map(
-                      (variante) => (
-
-                        <div
-                          key={
-                            variante
-                              ?.ejercicio_id
-                          }
-                          className="rounded-2xl border border-zinc-200 p-4 dark:border-white/10"
-                        >
-
-                          <div className="flex items-start justify-between gap-3">
-
-                            <div>
-
-                              <p className="font-black text-zinc-950 dark:text-white">
-                                {variante?.nombre}
-                              </p>
-
-                              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                {variante?.grupo_muscular}
-
-                                {variante
-                                  ?.equipamiento
-                                  ? ` · ${variante.equipamiento}`
-                                  : ''}
-                              </p>
-
-                            </div>
-
-
-                            <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-black uppercase tracking-wide text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
-                              Equivalencia {variante?.equivalencia || 'alta'}
-                            </span>
-
-                          </div>
-
-
-                          <div className="mt-3 grid grid-cols-3 gap-2">
-
-                            <div className="rounded-xl bg-zinc-50 p-2 text-center dark:bg-white/[0.04]">
-                              <p className="text-xs font-black uppercase text-zinc-400">
-                                Series
-                              </p>
-                              <p className="mt-1 text-sm font-black">
-                                {variante?.series}
-                              </p>
-                            </div>
-
-                            <div className="rounded-xl bg-zinc-50 p-2 text-center dark:bg-white/[0.04]">
-                              <p className="text-xs font-black uppercase text-zinc-400">
-                                Reps
-                              </p>
-                              <p className="mt-1 text-sm font-black">
-                                {variante?.repeticiones}
-                              </p>
-                            </div>
-
-                            <div className="rounded-xl bg-zinc-50 p-2 text-center dark:bg-white/[0.04]">
-                              <p className="text-xs font-black uppercase text-zinc-400">
-                                Descanso
-                              </p>
-                              <p className="mt-1 text-sm font-black">
-                                {variante?.descanso_seg}s
-                              </p>
-                            </div>
-
-                          </div>
-
-
-                          {variante?.tecnica && (
-
-                            <p className="mt-3 text-xs leading-5 text-zinc-600 dark:text-zinc-300">
-                              {variante.tecnica}
-                            </p>
-
-                          )}
-
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              usarVariante(
-                                variante
-                              )
-                            }
-                            className="mak-interactive mt-4 w-full rounded-xl bg-cyan-500 px-4 py-3 text-sm font-black text-white"
-                          >
-                            Usar esta variante hoy
-                          </button>
-
-                        </div>
-
-                      )
-                    )}
-
-                  </div>
-
-                )}
-
-
-                <p className="mt-4 text-xs leading-5 text-zinc-400">
-                  La variante conserva el patrón de movimiento y el grupo muscular principal. Ajusta la carga para mantener la técnica y el esfuerzo indicados.
-                </p>
-
-              </>
-
-            )}
-
-          </div>
-
-        </div>
-        ,
-        document.body
-      )
-      }
+      {modalVariantesUI}
 
 
 

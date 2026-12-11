@@ -1,3 +1,4 @@
+import { createAdminClient } from '@/lib/supabase/admin'
 import {
   NextResponse,
 } from 'next/server'
@@ -150,6 +151,33 @@ async function obtenerEntrenamientoActual(
 }
 
 
+async function completarIdsEjercicios(entrenamiento) {
+  const lista = Array.isArray(entrenamiento?.ejercicios) ? entrenamiento.ejercicios : []
+  const faltan = lista.filter((e) => e?.id && !e.ejercicio_programado_id)
+  if (!faltan.length) return
+  try {
+    const admin = createAdminClient()
+    const { data: filas } = await admin
+      .from('socio_entrenamiento_ejercicios')
+      .select('id, ejercicio_programado_id, ejercicio_realizado_id, nombre_programado, es_variante, snapshot_programado')
+      .in('id', faltan.map((e) => e.id))
+    for (const fila of filas || []) {
+      const e = lista.find((x) => x.id === fila.id)
+      if (!e) continue
+      e.ejercicio_programado_id = fila.ejercicio_programado_id
+      e.ejercicio_realizado_id = e.ejercicio_realizado_id || fila.ejercicio_realizado_id
+      e.nombre_programado = e.nombre_programado || fila.nombre_programado
+      e.es_variante = e.es_variante ?? fila.es_variante
+      e.snapshot_programado = e.snapshot_programado || {
+        patron_movimiento: fila.snapshot_programado?.patron_movimiento || null,
+      }
+    }
+  } catch (e) {
+    console.error('COMPLETAR IDS EJERCICIOS:', e)
+  }
+}
+
+
 export async function GET() {
   try {
     const {
@@ -175,6 +203,9 @@ export async function GET() {
         error
       )
     }
+
+    // Datos para cambiar un ejercicio en curso (máquina ocupada)
+    await completarIdsEjercicios(data)
 
     return NextResponse.json({
       ok: true,
